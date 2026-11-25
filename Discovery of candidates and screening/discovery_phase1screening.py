@@ -2,7 +2,7 @@
 """prescreen1.py - PRE-LLM part of the study: find users, then screen the pre window.
 Usage:
   python prescreen1.py discover --test        # quick check that the pronouns field works
-  python prescreen1.py discover               # find users (Brazil, India, Germany)
+  python prescreen1.py discover               # find users in configured countries
   python prescreen1.py screen --target 40     # pre-window screening
 Env: GITHUB_TOKEN, STUDY_SALT (same salt as your teammate, never changed)
 Outputs (PRIVATE): pronoun_users.csv, prescreen1_log.csv, prescreen1_manifest.csv,
@@ -19,7 +19,7 @@ PRE_START = datetime(2020, 11, 30, tzinfo=UTC)
 PRE_END = datetime(2022, 11, 29, 23, 59, 59, tzinfo=UTC)
 
 # ---- screening rules, identical for every country and gender
-MIN_COMMITS_ALL = 100       # activity rule (Wachs et al.): commits in the pre window, any repo/language
+MIN_COMMITS_ALL = 25       # activity rule (Wachs et al. - adapted): commits in the pre window, any repo/language
 MIN_PY_COMMITS = 5          # user's Python commits in the window (after bulk filter)
 MIN_FILES = 3               # usable Python 3 files (parse OK, >= MIN_SLOC lines)
 MIN_REPOS = 1               # qualifying single-author repos
@@ -314,7 +314,7 @@ def graphql(query, variables, retries=8):
     raise GitError(f"GraphQL failed after retries. Last problem: {last}")
 
 # =====================================================================================
-# DISCOVERY: users with explicit she/her or he/him pronouns in Brazil, India, Germany
+# DISCOVERY: users with explicit she/her or he/him pronouns in selected countries
 # =====================================================================================
 SEARCH_QUERY = """
 query($q: String!, $after: String) {
@@ -450,7 +450,7 @@ def cmd_discover(args):
     stats = {"kept": 0, "no_explicit_pronouns": 0, "country_unclear": 0,
              "created_out_of_range": 0, "not_recently_pushed": 0, "truncated_days": 0}
     for country, cfg in COUNTRIES.items():
-        if args.test and country != "Brazil":
+        if args.test and country != (args.only or next(iter(COUNTRIES))):
             continue
         if args.only and country != args.only:
             continue
@@ -757,38 +757,59 @@ def cmd_screen(args):
     log("Hand over prescreen1_passed.csv + repo_cache/ to your teammate. All files are PRIVATE.")
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    d = sub.add_parser("discover", help="find users by explicit pronouns in the 3 countries")
+    # Discovery arguments
+    d = sub.add_parser(
+        "discover", help="Find users in configured countries"
+    )
+
     d.add_argument("--out", default="pronoun_users.csv")
-    d.add_argument("--test", action="store_true", help="Brazil, first term, 2016 accounts only")
-    d.add_argument("--only", default=None, help='one country, e.g. "Germany"')
+
+    d.add_argument("--test", action="store_true",
+                   help="Test discovery using one country, first term, 2016 accounts only")
+
+    d.add_argument("--only", default=None,
+                   help='Discover users in one country, e.g. "India"')
+
     d.add_argument("--created-from", type=int, default=2012)
     d.add_argument("--created-to", type=int, default=2018)
     d.add_argument("--last-push-year", type=int, default=2024)
+
     d.add_argument("--min-repos", type=int, default=None,
-                   help="one value for ALL countries (overrides the per-country defaults 15/8/8)")
+                   help="Override the per-country minimum repository count (default: 3)")
+
     d.set_defaults(fn=cmd_discover)
 
-    s = sub.add_parser("screen", help="pre-LLM screening")
+    # Pre-LLM screening arguments
+    s = sub.add_parser("screen", help="Pre-LLM screening")
+
     s.add_argument("--candidates", default="pronoun_users.csv")
+
     s.add_argument("--target", type=int, default=40,
-                   help="stop when EVERY country x gender box has this many pre passes")
+                   help="Target number of successful developers per country and pronoun group")
+
     s.add_argument("--min-commits", type=int, default=MIN_COMMITS_ALL,
-                   help="activity rule: commits in the pre window (paper: 100)")
+                   help="Minimum total commits in the pre-LLM period (default: 25)")
+
     s.add_argument("--country", default=None,
-                   help='screen only this country, e.g. "Brazil"')
+                   help='Screen only one country, e.g. "India"')
+
     s.add_argument("--cache", default="repo_cache")
     s.add_argument("--log", default="prescreen1_log.csv")
     s.add_argument("--manifest", default="prescreen1_manifest.csv")
     s.add_argument("--passed", default="prescreen1_passed.csv")
     s.add_argument("--seed", type=int, default=42)
+
     s.set_defaults(fn=cmd_screen)
 
     args = ap.parse_args()
     args.fn(args)
+
 
 if __name__ == "__main__":
     main()
