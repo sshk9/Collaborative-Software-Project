@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Phase 2: screen ONLY users that passed prescreen1.py for post-LLM activity.
 
-Default matched-length post window: 2022-11-30 through 2024-11-29 (UTC).
-This window is a design DEFAULT, not a previously agreed research decision.
-Override --post-start and --post-end (inclusive) if your team's period differs.
+Post-LLM observation window: 2022-11-30 through 2024-11-29 (UTC).
+Matches the duration of the pre-LLM observation window.
+Override --post-start and --post-end if needed.
 
 Run:
   pip install requests
@@ -36,7 +36,7 @@ API = 'https://api.github.com'
 GRAPHQL = API + '/graphql'
 
 # Match prescreen1.py defaults unless the team deliberately updates BOTH phases.
-MIN_COMMITS_ALL = 100
+MIN_COMMITS_ALL = 25  # Adapted minimum post-LLM activity threshold, across all repositories and languages
 MIN_PY_COMMITS = 5
 MIN_FILES = 3
 MIN_REPOS = 1
@@ -396,7 +396,9 @@ def main():
     parser.add_argument('--manifest', default='prescreen2_no_weeks_manifest.csv')
     parser.add_argument('--post-start', default='2022-11-30')
     parser.add_argument('--post-end', default='2024-11-29')
-    parser.add_argument('--min-commits', type=int, default=MIN_COMMITS_ALL)
+    parser.add_argument('--min-commits', type=int,
+                    default=MIN_COMMITS_ALL,
+                    help='Minimum total commits in the post-LLM period (default: 25)')
     parser.add_argument('--min-py-commits', type=int, default=MIN_PY_COMMITS)
     parser.add_argument('--min-files', type=int, default=MIN_FILES)
     parser.add_argument('--max-users', type=int, default=0, help='0 means all; for pilot use 5')
@@ -423,7 +425,7 @@ def main():
     for row in candidates:
         if uid_for(row['login'], salt) != row['uid']:
             parser.error(f'STUDY_SALT mismatch for {row["login"]}; use the exact Phase 1 salt')
-    # Safe resume: reject mixing different windows/settings in existing output.
+    # Resume screening and prevent mixing different observation windows.
     logpath = Path(args.log)
     seen = {}
     if logpath.exists() and logpath.stat().st_size:
