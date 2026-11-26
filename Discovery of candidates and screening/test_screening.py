@@ -139,7 +139,7 @@ class ScreeningTests(unittest.TestCase):
     def test_phase1_resume_loop(self):
         with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{'STUDY_SALT':'test','GITHUB_TOKEN':'dummy'}):
             root=Path(d); candidate=root/'c.csv';candidate.write_text('login,country,group\nAlice,India,feminine\nalice,India,feminine\nBob,India,masculine\nCara,India,feminine\n')
-            args=SimpleNamespace(log=root/'log.csv',passed=root/'passed.csv',manifest=root/'manifest.csv',candidates=candidate,cache=root/'cache',country=None,seed=42,min_commits=25,target=40,max_users=0,retry_errors=False)
+            args=SimpleNamespace(log=root/'log.csv',passed=root/'passed.csv',manifest=root/'manifest.csv',candidates=candidate,cache=root/'cache',country=None,seed=42,min_commits=25,target=0,max_users=0,retry_errors=False)
             def initial(login,cache,min_commits):
                 if login=='Alice':raise c.APIError('temporary')
                 if login=='Bob':return 'PRE_FEW_COMMITS',{'pre_commits_all':2},[],[]

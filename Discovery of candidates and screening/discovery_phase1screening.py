@@ -3,7 +3,7 @@
 Usage:
   python discovery_phase1screening.py discover --test        # quick check that the pronouns field works
   python discovery_phase1screening.py discover               # find users in configured countries
-  python discovery_phase1screening.py screen --target 40     # pre-window screening
+  python discovery_phase1screening.py screen                 # pre-window screening
 Env: GITHUB_TOKEN, STUDY_SALT (same salt as your teammate, never changed)
 Outputs (PRIVATE): pronoun_users.csv, prescreen1_log.csv, prescreen1_manifest.csv,
                    prescreen1_passed.csv, repo_cache/
@@ -92,21 +92,6 @@ COUNTRIES = {
         ],
     },
 
-    "Philippines": {
-        "min_repos": 3,
-        "terms": [
-            "Philippines", "Manila", "Metro Manila",
-            "Quezon City", "Makati", "Taguig", "Pasig",
-            "Cebu", "Cebu City", "Davao", "Davao City",
-            "Baguio", "Iloilo", "Bacolod",
-            "Cagayan de Oro", "Mandaluyong",
-            "Parañaque", "Pasay"
-        ],
-        "reject": [
-            "usa", "united states", "canada"
-        ],
-    },
-
     "Vietnam": {
         "min_repos": 3,
         "terms": [
@@ -122,21 +107,6 @@ COUNTRIES = {
             "vietnam, usa", "vietnam, us"
         ],
     },
-
-    "Pakistan": {
-        "min_repos": 3,
-        "terms": [
-            "Pakistan", "Karachi", "Lahore",
-            "Islamabad", "Rawalpindi", "Faisalabad",
-            "Multan", "Peshawar", "Quetta",
-            "Sialkot", "Gujranwala", "Hyderabad Sindh",
-            "Abbottabad", "Bahawalpur"
-        ],
-        "reject": [
-            "india", "indiana"
-        ],
-    },
-
 
     "Russia": {
         "min_repos": 3,
@@ -164,6 +134,134 @@ COUNTRIES = {
         "reject": [
             "usa", "united states", "canada",
             "moscow, idaho", "moscow, id"
+        ],
+    },
+
+        "USA": {
+        "min_repos": 3,
+        "terms": [
+            "USA", "United States", "United States of America",
+            "New York", "NYC", "San Francisco", "Bay Area",
+            "Los Angeles", "San Diego", "San Jose",
+            "Seattle", "Boston", "Chicago", "Austin",
+            "Houston", "Dallas", "Denver", "Atlanta",
+            "Miami", "Philadelphia", "Washington DC",
+            "Portland", "California", "Texas",
+            "Massachusetts", "Florida", "Silicon Valley"
+        ],
+        "reject": [
+            "canada", "united kingdom", "uk",
+            "new york, uk", "portland, uk",
+            "washington, uk", "boston, uk"
+        ],
+    },
+
+    "Germany": {
+        "min_repos": 3,
+        "terms": [
+            "Germany", "Deutschland", "Berlin",
+            "Munich", "München", "Hamburg",
+            "Frankfurt", "Stuttgart", "Cologne",
+            "Köln", "Düsseldorf", "Dusseldorf",
+            "Leipzig", "Dresden", "Bremen",
+            "Hannover", "Hanover", "Nuremberg",
+            "Nürnberg", "Dortmund", "Essen",
+            "Bonn", "Karlsruhe", "Aachen",
+            "Heidelberg", "Freiburg", "Potsdam",
+            "Bavaria", "Bayern"
+        ],
+        "reject": [
+            "usa", "united states", "canada",
+            "berlin, nh", "berlin, ct",
+            "hanover, pa"
+        ],
+    },
+
+    "UK": {
+        "min_repos": 3,
+        "terms": [
+            "UK", "United Kingdom", "Great Britain",
+            "England", "Scotland", "Wales",
+            "Northern Ireland", "London",
+            "Manchester", "Birmingham", "Edinburgh",
+            "Glasgow", "Liverpool", "Bristol",
+            "Leeds", "Oxford", "Cambridge",
+            "Nottingham", "Sheffield", "Cardiff",
+            "Belfast", "Southampton", "Brighton",
+            "Newcastle upon Tyne", "Leicester",
+            "Reading", "Bath"
+        ],
+        "reject": [
+            "usa", "united states", "canada",
+            "australia", "new zealand",
+            "london, ontario", "cambridge, ma",
+            "birmingham, al", "manchester, nh"
+        ],
+    },
+
+    "Canada": {
+        "min_repos": 3,
+        "terms": [
+            "Canada", "Toronto", "Vancouver",
+            "Montreal", "Montréal", "Ottawa",
+            "Calgary", "Edmonton", "Waterloo",
+            "Quebec", "Québec", "Winnipeg",
+            "Halifax", "Saskatoon", "Mississauga",
+            "Brampton", "Ontario", "British Columbia",
+            "Alberta", "Nova Scotia", "Manitoba",
+            "Saskatchewan", "New Brunswick",
+            "London, Ontario", "Victoria, BC"
+        ],
+        "reject": [
+            "usa", "united states", "united kingdom",
+            "vancouver, wa", "vancouver, washington",
+            "waterloo, iowa", "waterloo, belgium",
+            "halifax, uk"
+        ],
+    },
+
+    "France": {
+        "min_repos": 3,
+        "terms": [
+            "France", "Paris", "Lyon", "Marseille",
+            "Toulouse", "Bordeaux", "Lille",
+            "Nantes", "Nice", "Strasbourg",
+            "Montpellier", "Rennes", "Grenoble",
+            "Dijon", "Rouen", "Nancy", "Metz",
+            "Clermont-Ferrand", "Aix-en-Provence",
+            "Île-de-France", "Ile-de-France",
+            "Sophia Antipolis", "Versailles"
+        ],
+        "reject": [
+            "usa", "united states", "canada",
+            "paris, texas", "paris, tx",
+            "paris, ontario", "paris, tn",
+            "lyon, nevada"
+        ],
+    },
+
+    "South Korea": {
+        "min_repos": 3,
+        "terms": [
+            "South Korea", "Republic of Korea", "Korea",
+            "대한민국", "한국",
+            "Seoul", "서울",
+            "Busan", "부산",
+            "Incheon", "인천",
+            "Daejeon", "대전",
+            "Daegu", "대구",
+            "Gwangju", "광주",
+            "Suwon", "수원",
+            "Seongnam", "성남",
+            "Pangyo", "판교",
+            "Ulsan", "울산",
+            "Jeju", "제주",
+            "Pohang", "포항",
+            "Gyeonggi", "경기도"
+        ],
+        "reject": [
+            "north korea", "dprk",
+            "조선민주주의인민공화국"
         ],
     },
 
@@ -487,7 +585,8 @@ def cmd_screen(args):
             login,country,g = c['login'],c['country'],c['group'].strip().lower()
             old = done.get(login.lower())
             if old and not (args.retry_errors and old['outcome'].startswith('ERROR')): continue
-            if ok[(country,g)] >= args.target: continue
+            if args.target > 0 and ok[(country, g)] >= args.target:
+                continue
             if args.max_users and attempted >= args.max_users: break
             attempted += 1
             err = ''
@@ -541,8 +640,8 @@ def main():
 
     s.add_argument("--candidates", default="pronoun_users.csv")
 
-    s.add_argument("--target", type=int, default=40,
-                   help="Target number of successful developers per country and pronoun group")
+    s.add_argument("--target", type=int, default=0,
+               help="Maximum successful developers per country and pronoun group (0 means unlimited)")
 
     s.add_argument("--min-commits", type=int, default=MIN_COMMITS_ALL,
                    help="Minimum total commits in the pre-LLM period (default: 25)")
@@ -561,8 +660,12 @@ def main():
     s.set_defaults(fn=cmd_screen)
 
     args = ap.parse_args()
-    if args.cmd == "screen" and (args.min_commits < 1 or args.target < 1 or args.max_users < 0):
-        ap.error("--min-commits and --target must be positive; --max-users must be nonnegative")
+    if args.cmd == "screen" and (
+        args.min_commits < 1
+        or args.target < 0
+        or args.max_users < 0
+    ):
+        ap.error("--min-commits must be positive; --target and --max-users must be nonnegative")
     args.fn(args)
 
 
