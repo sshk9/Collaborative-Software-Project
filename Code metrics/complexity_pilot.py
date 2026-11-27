@@ -9,163 +9,20 @@ Requirements: pip install requests radon; GITHUB_TOKEN environment variable.
 """
 import argparse
 import ast
-import csv
-import datetime as dt
-import difflib
 import os
 from pathlib import Path
-import re
-import subprocess
 import sys
-import time
 from collections import defaultdict
-from urllib.parse import quote
 
 import requests
 from radon.complexity import cc_visit
 
-API = 'https://api.github.com'
-EXCLUDED = {'vendor', 'vendors', 'node_modules', '.venv', 'venv', 'dist', 'build',
-            'site-packages', 'third_party', 'third-party', '__pycache__',
-            'generated', 'gen', 'docs', 'examples'}
-
-
-def git(*args, cwd=None, text=True, check=True):
-    p = subprocess.run(['git', *map(str,args)], cwd=cwd, stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, text=text, check=False)
-    if check and p.returncode:
-        raise RuntimeError(f"git {' '.join(map(str,args))}: {p.stderr.strip()[:250]}")
-    return p.stdout if p.returncode == 0 else None
-
-
-def api_get(session, url, params=None):
-    for attempt in range(4):
-        r = session.get(url, params=params, timeout=35)
-        if r.status_code in (429, 502, 503, 504) and attempt < 3:
-            time.sleep(2 ** attempt)
-            continue
-        if r.status_code == 403 and r.headers.get('X-RateLimit-Remaining') == '0':
-            raise RuntimeError('GitHub API rate limit reached; rerun after reset.')
-        if r.status_code == 404:
-            raise RuntimeError(f'Not found or no access: {url}')
-        r.raise_for_status()
-        return r.json()
-    raise RuntimeError('API unavailable')
-
-
-def read_csv(path):
-    with open(path, newline='', encoding='utf-8-sig') as f:
-        return list(csv.DictReader(f))
-
-
-def pick(row, *names):
-    lower = {k.lower().strip(): (v or '').strip() for k, v in row.items() if k}
-    for name in names:
-        if lower.get(name):
-            return lower[name]
-    return ''
-
-
-def repo_matches(row):
-    """Recognize full owner/repo references in manifest fields; no guessing owner."""
-    for key, value in row.items():
-        if not value:
-            continue
-        k = (key or '').lower()
-        if not any(w in k for w in ('repo', 'full_name', 'remote', 'url')):
-            continue
-        value = str(value).strip()
-        m = re.search(r'github\.com[:/]([\w.-]+/[\w.-]+)', value)
-        if m:
-            yield m.group(1).removesuffix('.git')
-        else:
-            m = re.fullmatch(r'([\w.-]+/[\w.-]+)(?:\.git)?', value)
-            if m:
-                yield m.group(1).removesuffix('.git')
-
-
-def build_manifest_map(path):
-    result = defaultdict(set)
-    if not path:
-        return result
-    rows = read_csv(path)
-    for row in rows:
-        user = pick(row, 'uid', 'login', 'username', 'user', 'github_login', 'developer')
-        outcome = pick(row, 'outcome', 'status', 'result').upper()
-        # Only treat explicitly qualifying/used records as eligible.
-        if outcome and outcome not in ('OK', 'PASS', 'PASSED', 'ELIGIBLE', 'USED', 'QUALIFIED'):
-            continue
-        for repo in repo_matches(row):
-            if user:
-                result[user.lower()].add(repo)
-            else:
-                # The repo owner is not necessarily the author; no implicit attribution.
-                result['*'].add(repo)
-    return result
-
-
-def find_cached(root, name):
-    owner, repo = name.split('/', 1)
-    choices = [root / owner / repo, root / f'{owner}__{repo}', root / f'{owner}_{repo}',
-               root / repo, root / name.replace('/', '--')]
-    for p in choices:
-        if p.exists() and git('rev-parse', '--git-dir', cwd=p, check=False):
-            return p
-    return None
-
-
-def ensure_repo(name, cache, clone_if_missing):
-    path = find_cached(cache, name)
-    if path:
-        return path
-    if not clone_if_missing:
-        raise RuntimeError(f'Cached clone not found for {name}. Use --clone-missing or --repos-cache mapping.')
-    dest = cache / name.split('/')[0] / name.split('/')[1]
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    print(f'  cloning {name} (can take time)...', flush=True)
-    git('clone', '--quiet', '--no-checkout', f'https://github.com/{name}.git', dest)
-    return dest
-
-
-def commit_list(session, repo, username, start, end, max_pages):
-    found = []
-    truncated = False
-    for page in range(1, max_pages + 1):
-        items = api_get(session, f'{API}/repos/{quote(repo, safe="/")}/commits',
-                        {'author': username, 'since': start + 'T00:00:00Z',
-                         'until': end + 'T23:59:59Z', 'per_page': 100, 'page': page})
-        if not isinstance(items, list):
-            raise RuntimeError(f'Unexpected commits response for {repo}')
-        found.extend(items)
-        if len(items) < 100:
-            break
-        if page == max_pages:
-            truncated = True
-    # API author login matches GitHub-linked author, not guaranteed line-level authorship.
-    return [(it['sha'], it['commit']['committer']['date']) for it in found], truncated
-
-
-def tracked_python_files(repo_path, sha):
-    names = git('diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '--diff-filter=AM', sha,
-                cwd=repo_path).splitlines()
-    return [p for p in names if p.endswith('.py') and not (set(Path(p).parts) & EXCLUDED)]
-
-
-def source_at(repo_path, sha, path):
-    # Binary bytes decoded safely; invalid encodings will generally fail AST parse.
-    data = git('show', f'{sha}:{path}', cwd=repo_path, text=False, check=False)
-    return data.decode('utf-8-sig', 'replace') if data is not None else None
-
-
-def changed_new_lines(before, after):
-    a = before.splitlines()
-    b = after.splitlines()
-    lines = set()
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
-        if tag in ('insert', 'replace'):
-            lines.update(range(j1+1, j2+1))
-        # Pure deletions are excluded from this pilot (no current code to score).
-    return lines
+from metrics_common import (
+    PERIODS, git, read_csv, pick, build_manifest_map, ensure_repo,
+    commit_list, tracked_python_files, source_at, changed_new_lines,
+    write_rows, monthly_metadata, aggregate_monthly,
+)
+from config import COMMON_MONTHLY_COLUMNS, COUNTRY_TO_REGION
 
 
 def function_spans(source):
@@ -221,11 +78,6 @@ def scored_changed_functions(before, after):
     return out
 
 
-def write_rows(path, rows, fields):
-    with open(path, 'w', newline='', encoding='utf-8') as f:
-        w = csv.DictWriter(f, fieldnames=fields)
-        w.writeheader()
-        w.writerows(rows)
 
 
 def main():
@@ -239,20 +91,18 @@ def main():
     parser.add_argument('--clone-missing', action='store_true')
     parser.add_argument('--max-repos', type=int, default=2)
     parser.add_argument('--max-pages', type=int, default=2, help='Max 100-commit pages per repo/period; truncated results flagged')
-    parser.add_argument('--pre-start', default='2020-11-30')
-    parser.add_argument('--pre-end', default='2022-11-29')
-    parser.add_argument('--post-start', default='2022-11-30')
-    parser.add_argument('--post-end', default='2024-11-29')
+    parser.add_argument('--pre-start', default=PERIODS[0][1])
+    parser.add_argument('--pre-end', default=PERIODS[0][2])
+    parser.add_argument('--post-start', default=PERIODS[1][1])
+    parser.add_argument('--post-end', default=PERIODS[1][2])
     parser.add_argument('--output', default='pilot_complexity')
     args = parser.parse_args()
     if args.limit < 1 or args.max_repos < 1 or args.max_pages < 1:
         parser.error('limit, max-repos, and max-pages must be positive')
     if not os.environ.get('GITHUB_TOKEN'):
         parser.error('GITHUB_TOKEN environment variable is required')
-    for d in (args.pre_start, args.pre_end, args.post_start, args.post_end):
-        dt.date.fromisoformat(d)
-    if args.pre_end >= args.post_start:
-        parser.error('Pre and post windows must not overlap')
+    if (('pre', args.pre_start, args.pre_end), ('post', args.post_start, args.post_end)) != PERIODS:
+        parser.error('Observation windows must match config.py for aligned monthly extraction.')
     candidates = read_csv(args.passed)
     candidate_map = {}
     for row in candidates:
@@ -280,17 +130,20 @@ def main():
     s.headers.update({'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN'],
                       'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'})
     cache = Path(args.repo_cache)
-    records = {}  # key: (username, period, month, repo, path, qualified function) => final monthly score
+    records = {}  # key: (uid, relative_month, repo, path, qualified function) => final monthly score
     log = []
     coverage = []
-    periods = [('pre', args.pre_start, args.pre_end), ('post', args.post_start, args.post_end)]
+    periods = PERIODS
     for username in selected:
         metadata = candidate_map[username.lower()]
         uid = pick(metadata, 'uid')
+        if not uid or pick(metadata, 'country') not in COUNTRY_TO_REGION:
+            parser.error(f'Missing uid or unclassified country for {username}')
         repos = sorted(set(args.repo) if args.repo else (manifest_map.get(uid.lower(), set()) if uid else manifest_map.get(username.lower(), set())))
         # Manifest rows without user labels cannot safely associate repos to developers.
         if not repos:
             print(f"WARNING {username} (uid={uid or 'MISSING'}): no repository mapping. Verify the passed CSV contains the matching uid, and the manifest contains uid and repo.", file=sys.stderr)
+            log.append({'uid':uid, 'username':username, 'repo':'', 'error':'No qualifying repository mapping'})
             continue
         if len(repos) > args.max_repos:
             print(f'NOTE {username}: limiting {len(repos)} repos to {args.max_repos} for pilot')
@@ -304,7 +157,14 @@ def main():
                     commits.sort(key=lambda x: (x[1], x[0]))
                     count_files, skipped = 0, 0
                     for sha, stamp in commits:
-                        month = stamp[:7]
+                        try:
+                            info = monthly_metadata(metadata, stamp)
+                        except ValueError:
+                            skipped += 1
+                            continue
+                        if info['period'] != period:
+                            skipped += 1
+                            continue
                         if not git('cat-file', '-e', sha + '^{commit}', cwd=local, check=False) == '':
                             skipped += 1
                             continue
@@ -326,47 +186,34 @@ def main():
                                 skipped += 1
                                 continue
                             for qname, line, cc in funcs:
-                                key = (username, period, month, repo, path, qname)
-                                records[key] = {'username':username, 'period':period, 'month':month,
+                                key = (uid, info['relative_month'], repo, path, qname)
+                                records[key] = {'username':username, **info,
                                                 'repo':repo, 'file':path, 'function':qname,
                                                 'cc':cc, 'sha':sha, 'commit_timestamp':stamp,
-                                                'line':line,
-                                                'country':pick(metadata, 'country'),
-                                                'group':pick(metadata, 'gender','group')}
-                    coverage.append({'username':username,'repo':repo,'period':period,'commits_observed':len(commits),
+                                                'line':line}
+                    coverage.append({'uid':uid, 'username':username,'repo':repo,'period':period,'commits_observed':len(commits),
                                      'api_truncated':int(truncated),'files_examined':count_files,
                                      'files_or_commits_skipped':skipped,
                                      'note':'Truncated means newest-first API page sample; do not interpret as a complete event history' if truncated else ''})
                     print(f'  {period}: {len(commits)} commits, {count_files} .py versions, truncated={truncated}')
             except (RuntimeError, requests.RequestException) as exc:
-                log.append({'username':username,'repo':repo,'error':str(exc)})
+                log.append({'uid':uid, 'username':username,'repo':repo,'error':str(exc)})
                 print(f'ERROR {username}/{repo}: {exc}', file=sys.stderr)
     rows = sorted(records.values(), key=lambda r: (r['username'], r['month'], r['repo'],r['file'],r['function']))
-    aggregated = defaultdict(list)
-    details = {}
-    for row in rows:
-        key = (row['username'],row['period'],row['month'])
-        aggregated[key].append(row['cc'])
-        details[key] = (row['country'], row['group'])
-    monthly = []
-    for (username, period, month), values in sorted(aggregated.items()):
-        country, group = details[(username, period, month)]
-        monthly.append({'username':username,'country':country,'group':group,
-                        'period':period,'month':month,'n_functions':len(values),
-                        'mean_cc':round(sum(values)/len(values),4)})
+    monthly = aggregate_monthly(rows, value_field='cc', count_field='n_functions', mean_field='mean_cc')
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     prefix = str(output)
     write_rows(prefix+'_functions.csv', rows,
-               ['username','country','group','period','month','repo','file','function','line','cc','sha','commit_timestamp'])
+               ['username', *COMMON_MONTHLY_COLUMNS, 'repo','file','function','line','cc','sha','commit_timestamp'])
     write_rows(prefix+'_monthly.csv', monthly,
-               ['username','country','group','period','month','n_functions','mean_cc'])
+               [*COMMON_MONTHLY_COLUMNS, 'n_functions', 'mean_cc'])
     write_rows(prefix+'_coverage.csv', coverage,
-               ['username','repo','period','commits_observed','api_truncated','files_examined','files_or_commits_skipped','note'])
-    write_rows(prefix+'_errors.csv', log, ['username','repo','error'])
+               ['uid','username','repo','period','commits_observed','api_truncated','files_examined','files_or_commits_skipped','note'])
+    write_rows(prefix+'_errors.csv', log, ['uid','username','repo','error'])
     print(f'\nWrote {len(rows)} function-month measurements and {len(monthly)} developer-months to {prefix}_*.csv')
     print('IMPORTANT: Pilot only; counts only changed/new function versions, not all code. No activity -> missing month, not zero.')
-    print('Review coverage and errors before interpreting any trends. Month boundaries use committer timestamps supplied by GitHub.')
+    print('Review coverage and errors before interpreting any trends. Aligned month boundaries use UTC committer timestamps supplied by GitHub.')
 
 if __name__ == '__main__':
     main()
