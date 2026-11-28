@@ -25,29 +25,15 @@ naming_checkpoint.jsonl          raw resumable checkpoint (keep it)
 import argparse
 import ast
 import csv
-import datetime as dt
-import difflib
 import json
 import os
 import re
 import signal
-import subprocess
 import sys
 import time
 from collections import defaultdict
 from pathlib import Path
-from urllib.parse import quote
 import requests
-
-# Support execution from a subdirectory (config.py lives in the project root).
-ROOT = Path(__file__).resolve().parent
-if not (ROOT / "config.py").is_file():
-    ROOT = ROOT.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-from config import (PRE_START, PRE_END, POST_START, POST_END,  # noqa: E402
-                    COUNTRY_TO_REGION, get_relative_month_from_timestamp,
-                    month_label, month_period)
 
 MAX_FILE_BYTES = 300_000
 DEFAULT_MIN_SLOC = 3
@@ -59,130 +45,11 @@ IDIOMS = {"i", "j", "k"}
 FUNC = (ast.FunctionDef, ast.AsyncFunctionDef)
 META = ("uid", "country", "region", "group", "period", "month", "relative_month")
 
-PERIODS = (("pre", PRE_START.isoformat(), PRE_END.isoformat()),
-           ("post", POST_START.isoformat(), POST_END.isoformat()))
-API = "https://api.github.com"
-EXCLUDED = {"vendor", "vendors", "node_modules", ".venv", "venv", "dist", "build",
-            "site-packages", "third_party", "third-party", "__pycache__",
-            "generated", "gen", "docs", "examples"}
-
-# ---------------------------------------------------------------------
-# GIT / GITHUB UTILITIES (inlined from metric_common.py)
-# ---------------------------------------------------------------------
-def git(*args, cwd=None, text=True, check=True):
-    # core.quotepath=false keeps non-ASCII paths unquoted so `git show` works;
-    # explicit utf-8 avoids Windows locale decoding problems.
-    cmd = ["git", "-c", "core.quotepath=false", *map(str, args)]
-    kw = {"encoding": "utf-8", "errors": "replace"} if text else {}
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, text=text, check=False, **kw)
-    if check and p.returncode:
-        err = p.stderr if text else p.stderr.decode("utf-8", "replace")
-        raise RuntimeError(f"git {' '.join(map(str, args))}: {err.strip()[:250]}")
-    return p.stdout if p.returncode == 0 else None
-
-def api_get(session, url, params=None):
-    for attempt in range(4):
-        r = session.get(url, params=params, timeout=35)
-        if r.status_code in (429, 502, 503, 504) and attempt < 3:
-            time.sleep(2 ** attempt)
-            continue
-        if r.status_code == 403 and r.headers.get("X-RateLimit-Remaining") == "0":
-            raise RuntimeError("GitHub API rate limit reached; rerun after reset.")
-        if r.status_code == 404:
-            raise RuntimeError(f"Not found or no access: {url}")
-        r.raise_for_status()
-        return r.json()
-    raise RuntimeError("API unavailable")
-
-def read_csv(path):
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        return list(csv.DictReader(f))
-
-def pick(row, *names):
-    lower = {k.lower().strip(): (v or "").strip() for k, v in row.items() if k}
-    for name in names:
-        if lower.get(name):
-            return lower[name]
-    return ""
-
-def find_cached(root, name):
-    root = Path(root)
-    owner, repo = name.split("/", 1)
-    choices = [root / f"{owner}__{repo}.git", root / owner / repo,
-               root / f"{owner}__{repo}", root / f"{owner}_{repo}",
-               root / name.replace("/", "--")]
-    for p in choices:
-        if p.exists() and git("rev-parse", "--git-dir", cwd=p, check=False):
-            return p
-    return None
-
-def ensure_repo(name, cache, clone_if_missing):
-    path = find_cached(cache, name)
-    if path:
-        return path
-    if not clone_if_missing:
-        raise RuntimeError(
-            f"Cached clone not found for {name}. Use --clone-missing.")
-    dest = cache / name.split("/")[0] / name.split("/")[1]
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    print(f"  cloning {name} (can take time)...", flush=True)
-    git("clone", "--quiet", "--no-checkout", f"https://github.com/{name}.git", dest)
-    return dest
-
-def commit_list(session, repo, username, start, end, max_pages):
-    found = []
-    truncated = False
-    for page in range(1, max_pages + 1):
-        items = api_get(session, f'{API}/repos/{quote(repo, safe="/")}/commits',
-                        {"author": username, "since": start + "T00:00:00Z",
-                         "until": end + "T23:59:59Z", "per_page": 100, "page": page})
-        if not isinstance(items, list):
-            raise RuntimeError(f"Unexpected commits response for {repo}")
-        found.extend(items)
-        if len(items) < 100:
-            break
-        if page == max_pages:
-            truncated = True
-    # API author login matches the GitHub-linked author, not line-level authorship.
-    return [(it["sha"], it["commit"]["committer"]["date"]) for it in found], truncated
-
-def tracked_python_files(repo_path, sha):
-    names = git("diff-tree", "--root", "--no-commit-id", "--name-only", "-r",
-                "--diff-filter=AM", sha, cwd=repo_path).splitlines()
-    return [p for p in names
-            if p.endswith(".py") and not (set(Path(p).parts) & EXCLUDED)]
-
-def source_at(repo_path, sha, path):
-    # Bytes decoded safely; invalid encodings will generally fail AST parse.
-    data = git("show", f"{sha}:{path}", cwd=repo_path, text=False, check=False)
-    return data.decode("utf-8-sig", "replace") if data is not None else None
-
-def changed_new_lines(before, after):
-    """1-based line numbers in `after` that were inserted or replaced."""
-    a = before.splitlines()
-    b = after.splitlines()
-    lines = set()
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
-            a=a, b=b, autojunk=False).get_opcodes():
-        if tag in ("insert", "replace"):
-            lines.update(range(j1 + 1, j2 + 1))
-    return lines
-
-def aligned_month(stamp):
-    """Shared period, month label and relative month for an ISO timestamp."""
-    timestamp = dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    n = get_relative_month_from_timestamp(timestamp)
-    return {"period": month_period(n), "month": month_label(n), "relative_month": n}
-
-def monthly_metadata(row, stamp):
-    """Common CSV metadata; reject missing ids and unclassified countries."""
-    uid = pick(row, "uid")
-    country = pick(row, "country")
-    if not uid or country not in COUNTRY_TO_REGION:
-        raise ValueError("Missing uid or country outside study configuration")
-    return {"uid": uid, "country": country, "region": COUNTRY_TO_REGION[country],
-            "group": pick(row, "gender", "group"), **aligned_month(stamp)}
+from metric_common import (
+    PERIODS, COUNTRY_TO_REGION, git, read_csv, ensure_repo,
+    commit_list, tracked_python_files, source_at,
+    changed_new_lines, aligned_month, monthly_metadata,
+)
 
 # ---------------------------------------------------------------------
 # HELPERS
