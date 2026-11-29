@@ -22,7 +22,7 @@ from radon.raw import analyze
 from metrics_common import (
     PERIODS, git, read_csv, pick, build_manifest_map, ensure_repo,
     commit_list, tracked_python_files, source_at,
-    write_rows, monthly_metadata, aggregate_monthly,
+    write_rows, monthly_metadata, aggregate_monthly, is_generated,
 )
 from config import COMMON_MONTHLY_COLUMNS, COUNTRY_TO_REGION
 
@@ -42,20 +42,23 @@ def main():
     parser.add_argument('--passed', default='prescreen2_no_weeks_passed.csv')
     parser.add_argument('--manifest', action='append', help='Qualifying repository manifest CSV; may specify twice for pre and post manifests')
     parser.add_argument('--user', action='append', help='GitHub login (repeat for more users). Otherwise first --limit passed users.')
-    parser.add_argument('--limit', type=int, default=3)
+    parser.add_argument('--limit', type=int, default=0,
+                        help='Maximum developers; 0 means all')
     parser.add_argument('--repo', action='append', default=[], help='Explicit owner/repo; for single-user pilots (repeatable).')
     parser.add_argument('--repo-cache', default='repo_cache')
     parser.add_argument('--clone-missing', action='store_true')
-    parser.add_argument('--max-repos', type=int, default=2)
-    parser.add_argument('--max-pages', type=int, default=2, help='Max 100-commit pages per repo/period; truncated results flagged')
+    parser.add_argument('--max-repos', type=int, default=0,
+                        help='Maximum repositories per developer; 0 means all')
+    parser.add_argument('--max-pages', type=int, default=0,
+                        help='Maximum commit pages per repo/period; 0 means unlimited')
     parser.add_argument('--pre-start', default=PERIODS[0][1])
     parser.add_argument('--pre-end', default=PERIODS[0][2])
     parser.add_argument('--post-start', default=PERIODS[1][1])
     parser.add_argument('--post-end', default=PERIODS[1][2])
     parser.add_argument('--output', default='pilot_maintainability')
     args = parser.parse_args()
-    if args.limit < 1 or args.max_repos < 1 or args.max_pages < 1:
-        parser.error('limit, max-repos, and max-pages must be positive')
+    if args.limit < 0 or args.max_repos < 0 or args.max_pages < 0:
+        parser.error('limit, max-repos, and max-pages must be nonnegative')
     if not os.environ.get('GITHUB_TOKEN'):
         parser.error('GITHUB_TOKEN environment variable is required')
     if (('pre', args.pre_start, args.pre_end), ('post', args.post_start, args.post_end)) != PERIODS:
@@ -72,7 +75,9 @@ def main():
         if missing:
             parser.error('Not found in passed CSV: ' + ', '.join(missing))
     else:
-        selected = list(candidate_map)[:args.limit]
+        selected = list(candidate_map)
+        if args.limit:
+            selected = selected[:args.limit]
     if not selected:
         parser.error('No usernames found. Check CSV login column.')
     if args.repo and len(selected) != 1:
@@ -102,9 +107,10 @@ def main():
             print(f"WARNING {username} (uid={uid or 'MISSING'}): no repository mapping. Verify the passed CSV contains the matching uid, and the manifest contains uid and repo.", file=sys.stderr)
             log.append({'uid':uid, 'username':username, 'repo':'', 'error':'No qualifying repository mapping'})
             continue
-        if len(repos) > args.max_repos:
+        if args.max_repos and len(repos) > args.max_repos:
             print(f'NOTE {username}: limiting {len(repos)} repos to {args.max_repos} for pilot')
-        for repo in repos[:args.max_repos]:
+            repos = repos[:args.max_repos]
+        for repo in repos:
             print(f'Analyzing {username}: {repo}', flush=True)
             try:
                 local = ensure_repo(repo, cache, args.clone_missing)
@@ -138,6 +144,9 @@ def main():
                             key = (uid, info['relative_month'], repo, path)
                             # A later unscorable edit must not leave an older score behind.
                             records.pop(key, None)
+                            if is_generated(after):
+                                skipped += 1
+                                continue
                             try:
                                 mi = scored_changed_file(after)
                             except (SyntaxError, UnicodeError, ValueError):
