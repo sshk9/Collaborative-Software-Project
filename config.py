@@ -76,9 +76,7 @@ COUNTRY_TO_REGION = {
     **{country: "Eastern" for country in EASTERN_COUNTRIES},
 }
 
-# 4. Sampling and reproducibility (targets, not hard limits)
-TARGET_DEVELOPERS_PER_REGION = 120
-TARGET_TOTAL_DEVELOPERS = 2 * TARGET_DEVELOPERS_PER_REGION
+# 4. Sampling and reproducibility - including all developers who passed both screenings
 PRONOUN_GROUPS = ("masculine", "feminine")
 RANDOM_SEED = 42
 

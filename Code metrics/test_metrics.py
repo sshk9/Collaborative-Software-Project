@@ -111,20 +111,85 @@ class SharedUtilityTests(unittest.TestCase):
     @patch('metrics_common.api_get')
     def test_commit_pagination(self, api):
         def entry(i):
-            return {'sha': str(i), 'commit': {'committer': {'date': '2022-11-30T00:00:00Z'}}}
-        api.side_effect = [[entry(i) for i in range(100)], [entry(100)]]
-        rows, truncated = common.commit_list(Mock(), 'Alice/one', 'Alice', '2022-11-30', '2024-11-29', 2)
+            return {
+                'sha': str(i),
+                'author': {'login': 'Alice'},
+                'commit': {
+                    'committer': {
+                        'date': '2022-11-30T00:00:00Z'
+                    }
+                }
+            }
+
+        # Test normal pagination.
+        api.side_effect = [
+            [entry(i) for i in range(100)],
+            [entry(100)]
+        ]
+
+        rows, truncated = common.commit_list(
+            Mock(), 'Alice/one', 'Alice',
+            '2022-11-30', '2024-11-29', 2
+        )
+
         self.assertEqual(len(rows), 101)
         self.assertFalse(truncated)
         self.assertEqual(api.call_args.args[2]['author'], 'Alice')
         self.assertEqual(api.call_args.args[2]['page'], 2)
-        api.side_effect = None
-        api.return_value = [entry(i) for i in range(100)]
-        rows, truncated = common.commit_list(Mock(), 'Alice/one', 'Alice', '2022-11-30', '2024-11-29', 1)
+
+        # Test truncated pagination.
+        api.side_effect = [
+            [entry(i) for i in range(100)],
+            [entry(100)]
+        ]
+
+        rows, truncated = common.commit_list(
+            Mock(), 'Alice/one', 'Alice',
+            '2022-11-30', '2024-11-29', 1
+        )
+
+        self.assertEqual(len(rows), 100)
         self.assertTrue(truncated)
+
+        # Test unlimited pagination.
+        api.side_effect = [
+            [entry(i) for i in range(100)],
+            [entry(100)]
+        ]
+
+        rows, truncated = common.commit_list(
+            Mock(), 'Alice/one', 'Alice',
+            '2022-11-30', '2024-11-29', 0
+        )
+
+        self.assertEqual(len(rows), 101)
+        self.assertFalse(truncated)
+
+        # Test author filtering and duplicate commits.
+        wrong_author = entry(102)
+        wrong_author['author'] = {'login': 'Bob'}
+
+        api.side_effect = [
+            [entry(0), entry(0), wrong_author]
+        ]
+
+        rows, truncated = common.commit_list(
+            Mock(), 'Alice/one', 'Alice',
+            '2022-11-30', '2024-11-29', 0
+        )
+
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(truncated)
+
+        # Test unexpected API response.
+        api.side_effect = None
         api.return_value = {'unexpected': True}
+
         with self.assertRaises(RuntimeError):
-            common.commit_list(Mock(), 'Alice/one', 'Alice', '2022-11-30', '2024-11-29', 1)
+            common.commit_list(
+                Mock(), 'Alice/one', 'Alice',
+                '2022-11-30', '2024-11-29', 1
+            )
 
     @patch('metrics_common.time.sleep')
     def test_api_retry(self, sleep):
