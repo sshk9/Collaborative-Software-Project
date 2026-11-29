@@ -73,7 +73,7 @@ import requests
 from metrics_common import (
     PERIODS, git, read_csv, pick, build_manifest_map, ensure_repo,
     commit_list, tracked_python_files, source_at, write_rows,
-    aligned_month, monthly_metadata,
+    aligned_month, monthly_metadata, is_generated,
 )
 from config import COUNTRY_TO_REGION, get_relative_month
 from datetime import date
@@ -249,8 +249,8 @@ def main():
     parser.add_argument(
         "--max-pages",
         type=int,
-        default=10,
-        help="Maximum 100-commit API pages per repo/period.",
+        default=0,
+        help="Maximum 100-commit API pages per repo/period; 0 means unlimited.",
     )
 
 
@@ -272,7 +272,7 @@ def main():
     if (
         (args.limit is not None and args.limit < 1)
         or (args.max_repos is not None and args.max_repos < 1)
-        or args.max_pages < 1
+        or args.max_pages < 0
     ):
         parser.error(
             "limit, max-repos, and max-pages must be positive"
@@ -586,14 +586,12 @@ def main():
                 ] += 1
                 continue
 
+            if is_generated(source):
+                continue
+
             try:
                 comments = comment_line_numbers(source)
-            except (
-                SyntaxError,
-                tokenize.TokenError,
-                IndentationError,
-                ValueError,
-            ) as exc:
+            except Exception as exc:
                 coverage[coverage_key][
                     "files_parse_failed"
                 ] += 1

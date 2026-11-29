@@ -191,7 +191,7 @@ def main():
                                 continue
                             try:
                                 funcs = scored_changed_functions(before or '', after)
-                            except (SyntaxError, UnicodeError, ValueError) as exc:
+                            except Exception:
                                 skipped += 1
                                 continue
                             for qname, line, cc in funcs:

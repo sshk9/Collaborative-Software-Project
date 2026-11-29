@@ -149,7 +149,7 @@ def main():
                                 continue
                             try:
                                 mi = scored_changed_file(after)
-                            except (SyntaxError, UnicodeError, ValueError):
+                            except Exception:
                                 skipped += 1
                                 continue
                             if mi is None:

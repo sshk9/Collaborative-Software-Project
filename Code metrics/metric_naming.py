@@ -45,7 +45,7 @@ IDIOMS = {"i", "j", "k"}
 FUNC = (ast.FunctionDef, ast.AsyncFunctionDef)
 META = ("uid", "country", "region", "group", "period", "month", "relative_month")
 
-from metric_common import (
+from metrics_common import (
     PERIODS, COUNTRY_TO_REGION, git, read_csv, ensure_repo,
     commit_list, tracked_python_files, source_at,
     changed_new_lines, aligned_month, monthly_metadata,
@@ -286,7 +286,8 @@ def collect_user(user, session, cache, args, ckpt):
     uid = user["uid"]
     complete = True
     for period, start, end in PERIODS:
-        repos = user["repos_pre"] if period == "pre" else user["repos_post"]
+        # Union of qualifying repos across both periods (shared methodology).
+        repos = sorted(set(user["repos_pre"]) | set(user["repos_post"]))
         for repo in repos:
             print(f"      {period.upper()} {repo}", flush=True)
             try:
