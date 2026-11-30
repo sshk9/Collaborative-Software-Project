@@ -27,6 +27,11 @@ from metrics_common import (
 from config import COMMON_MONTHLY_COLUMNS, COUNTRY_TO_REGION
 
 
+# Radon's MI computation grows quadratically on very long files (e.g. generated
+# data modules: 4,000 lines ~20 s, 164,000 lines ~9 h). Such files are skipped.
+MAX_MI_LINES = 10_000
+
+
 def scored_changed_file(source):
     """Score a complete Python module; empty/comment-only files are excluded."""
     ast.parse(source)
@@ -145,6 +150,9 @@ def main():
                             # A later unscorable edit must not leave an older score behind.
                             records.pop(key, None)
                             if is_generated(after):
+                                skipped += 1
+                                continue
+                            if after.count('\n') > MAX_MI_LINES:
                                 skipped += 1
                                 continue
                             try:
