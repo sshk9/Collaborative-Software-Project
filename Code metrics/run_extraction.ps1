@@ -9,6 +9,7 @@ Metrics: complexity, maintainability, comment, snake, naming
 
 - Developers are split into batches (default 150). A batch whose monthly CSV
   already exists is skipped, so after a crash or reboot just run the same command again.
+- -Batches 1,3 runs only those batch numbers (to rerun specific batches in parallel windows).
 - naming is not batched: it has its own checkpoint and resumes by itself.
 - Outputs and logs go to .\out (contains usernames: do NOT commit).
 - Repo cache defaults to C:\repo_cache (outside OneDrive).
@@ -17,6 +18,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Metrics,
     [string]$Regions = 'Eastern,Western',
+    [string]$Batches = '',
     [string]$Cache = 'C:\repo_cache',
     [int]$BatchSize = 150,
     [string]$Python = 'python',
@@ -26,6 +28,7 @@ param(
 # Accept comma-separated lists (works with both -File and direct invocation)
 $MetricList = @($Metrics -split '[,\s]+' | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
 $RegionList = @($Regions -split '[,\s]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$BatchList = @($Batches -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { [int]$_ })
 $valid = 'complexity', 'maintainability', 'comment', 'snake', 'naming'
 $bad = @($MetricList | Where-Object { $valid -notcontains $_ })
 if ($bad.Count) { Write-Host "Unknown metric(s): $($bad -join ', '). Use: $($valid -join ', ')" -ForegroundColor Red; exit 1 }
@@ -91,6 +94,7 @@ foreach ($region in $RegionList) {
     $nBatches = [Math]::Ceiling($rows.Count / $BatchSize)
     for ($b = 1; $b -le $nBatches; $b++) {
         $batchFile = Join-Path $batchDir "${reg}_b${b}.csv"
+        if ($BatchList.Count -and $BatchList -notcontains $b) { continue }
         if (-not (Test-Path $batchFile)) {
             $start = ($b - 1) * $BatchSize
             $end = [Math]::Min($start + $BatchSize, $rows.Count) - 1

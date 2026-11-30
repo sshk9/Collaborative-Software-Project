@@ -55,8 +55,12 @@ BULK_THRESHOLD = 30
 
 
 def git(*args, cwd=None, text=True, check=True):
+    # Decode git output as UTF-8 explicitly. Windows' default code page (cp1252) cannot
+    # decode some UTF-8 bytes (e.g. Chinese file names, non-ASCII source in blame output),
+    # which made subprocess silently return None and crash the whole batch.
     p = subprocess.run(['git', *map(str,args)], cwd=cwd, stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, text=text, check=False)
+                       stderr=subprocess.PIPE, text=text, check=False,
+                       **({'encoding': 'utf-8', 'errors': 'replace'} if text else {}))
     if check and p.returncode:
         raise RuntimeError(f"git {' '.join(map(str,args))}: {p.stderr.strip()[:250]}")
     return p.stdout if p.returncode == 0 else None
