@@ -93,7 +93,10 @@ MONTH_COLUMN = "month"
 PERIOD_COLUMN = "period"
 RELATIVE_MONTH_COLUMN = "relative_month"
 PANEL_KEY_COLUMNS = (DEVELOPER_ID_COLUMN, RELATIVE_MONTH_COLUMN)
-METRIC_COLUMNS = ("mean_cc",)  # Extend when other metric schemas are finalised.
+METRIC_COLUMNS = (
+    "mean_cc", "mean_mi", "comment_ratio", "snake_case_share",
+    "func_name_len_mean", "var_single_share", "var_single_share_noidiom", "var_name_density",
+)
 COMMON_MONTHLY_COLUMNS = (
     DEVELOPER_ID_COLUMN, COUNTRY_COLUMN, REGION_COLUMN, GROUP_COLUMN,
     PERIOD_COLUMN, MONTH_COLUMN, RELATIVE_MONTH_COLUMN,
