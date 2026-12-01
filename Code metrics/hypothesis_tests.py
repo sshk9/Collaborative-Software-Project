@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RQ1 / RQ2 hypothesis tests on developer-level pre/post averages.
+"""RQ1 / RQ2 / RQ3 hypothesis tests on developer-level pre/post averages.
 
 Input:  results/tables/developer_prepost.csv   (from descriptive_statistics.py)
         Only developers with in_both_periods == True are used, so every developer
@@ -13,6 +13,15 @@ Output (results/tables/):
   rq2_welch_tests.csv    per metric: Welch t-test of change, Eastern vs Western,
                          difference in mean change (Eastern - Western), 95% CI,
                          Hedges' g, Holm-adjusted p (across metrics)
+  rq3_convergence.csv    per metric: Eastern - Western gap in the pre and post
+                         period (Welch t-test on developer means, 95% CI), and the
+                         convergence statistic |post gap| - |pre gap| (negative =
+                         regions moved closer, positive = moved apart) with a
+                         stratified developer bootstrap 95% CI and p-value,
+                         Holm-adjusted across metrics, and a verdict:
+                         converged / diverged / no significant change.
+                         The bootstrap resamples developers within each region and
+                         keeps each developer's pre/post pair together.
 
 Usage (from "Code metrics"):  python hypothesis_tests.py
 Requires: pip install pandas scipy
@@ -33,9 +42,18 @@ from config import TABLES_DIR  # noqa: E402
 try:
     from config import ALPHA  # noqa: E402
 except ImportError:
-    ALPHA = 0.05
+    try:
+        from config import SIGNIFICANCE_LEVEL as ALPHA  # noqa: E402
+    except ImportError:
+        ALPHA = 0.05
+
+try:
+    from config import RANDOM_SEED  # noqa: E402
+except ImportError:
+    RANDOM_SEED = 42
 
 REGIONS = ('Eastern', 'Western')
+N_BOOTSTRAP = 10000
 
 
 def holm(pvalues):
@@ -98,6 +116,52 @@ def welch_test(east, west):
             'ci_low': diff - tcrit * se, 'ci_high': diff + tcrit * se, 'hedges_g': g}
 
 
+def convergence_test(east, west, n_boot=N_BOOTSTRAP, seed=RANDOM_SEED):
+    """RQ3: did the Eastern - Western gap shrink (convergence) or grow (divergence)?
+
+    east / west: DataFrames with pre_mean and post_mean, one row per developer.
+    Gap = mean(Eastern) - mean(Western) of developer-level means, per period.
+    Convergence statistic = |post gap| - |pre gap|: negative means the regions
+    moved closer together, positive means they moved apart. Its CI and p-value come
+    from a bootstrap that resamples developers within each region (stratified), keeping
+    each developer's pre/post pair together. The p-value is the two-sided bootstrap
+    p, 2 * min(P(stat* <= 0), P(stat* >= 0)), floored at 1 / n_boot.
+    """
+    pre_t = welch_test(east['pre_mean'], west['pre_mean'])
+    post_t = welch_test(east['post_mean'], west['post_mean'])
+    row = {'n_eastern': pre_t['n_eastern'], 'n_western': pre_t['n_western'],
+           'pre_eastern': pre_t['mean_change_eastern'],
+           'pre_western': pre_t['mean_change_western'],
+           'pre_gap': pre_t['diff_eastern_minus_western'],
+           'pre_gap_ci_low': pre_t['ci_low'], 'pre_gap_ci_high': pre_t['ci_high'],
+           'pre_gap_p': pre_t['p'],
+           'post_eastern': post_t['mean_change_eastern'],
+           'post_western': post_t['mean_change_western'],
+           'post_gap': post_t['diff_eastern_minus_western'],
+           'post_gap_ci_low': post_t['ci_low'], 'post_gap_ci_high': post_t['ci_high'],
+           'post_gap_p': post_t['p']}
+    row['gap_change'] = row['post_gap'] - row['pre_gap']
+    row['abs_gap_change'] = abs(row['post_gap']) - abs(row['pre_gap'])
+
+    ne, nw = row['n_eastern'], row['n_western']
+    if ne < 2 or nw < 2:
+        return {**row, 'abs_gap_change_ci_low': np.nan, 'abs_gap_change_ci_high': np.nan,
+                'bootstrap_p': np.nan}
+    rng = np.random.default_rng(seed)
+    e_pre, e_post = east['pre_mean'].to_numpy(float), east['post_mean'].to_numpy(float)
+    w_pre, w_post = west['pre_mean'].to_numpy(float), west['post_mean'].to_numpy(float)
+    ie = rng.integers(0, ne, size=(n_boot, ne))
+    iw = rng.integers(0, nw, size=(n_boot, nw))
+    pre_gap = e_pre[ie].mean(axis=1) - w_pre[iw].mean(axis=1)
+    post_gap = e_post[ie].mean(axis=1) - w_post[iw].mean(axis=1)
+    stat = np.abs(post_gap) - np.abs(pre_gap)
+    lo, hi = np.percentile(stat, [100 * ALPHA / 2, 100 * (1 - ALPHA / 2)])
+    p = 2 * min((stat <= 0).mean(), (stat >= 0).mean())
+    p = min(1.0, max(p, 1.0 / n_boot))
+    return {**row, 'abs_gap_change_ci_low': lo, 'abs_gap_change_ci_high': hi,
+            'bootstrap_p': p}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--prepost', default=str(Path(TABLES_DIR) / 'developer_prepost.csv'))
@@ -142,6 +206,23 @@ def main():
     rq2['significant_holm'] = rq2['p_holm'] < ALPHA
     rq2.round(6).to_csv(out / 'rq2_welch_tests.csv', index=False)
 
+    # RQ3: convergence / divergence of the Eastern - Western gap; Holm across metrics
+    rows = []
+    for metric in metrics:
+        sub = df[df.metric == metric]
+        rows.append({'metric': metric,
+                     **convergence_test(sub[sub.region == 'Eastern'],
+                                        sub[sub.region == 'Western'])})
+    rq3 = pd.DataFrame(rows)
+    rq3['bootstrap_p_holm'] = holm(rq3['bootstrap_p'])
+    sig = rq3['bootstrap_p_holm'] < ALPHA
+    rq3['verdict'] = np.where(sig & (rq3['abs_gap_change'] < 0), 'converged',
+                              np.where(sig & (rq3['abs_gap_change'] > 0), 'diverged',
+                                       'no significant change'))
+    rq3['direction'] = np.where(rq3['abs_gap_change'] < 0, 'closer', 'apart')
+    rq3['n_bootstrap'] = N_BOOTSTRAP
+    rq3.round(6).to_csv(out / 'rq3_convergence.csv', index=False)
+
     # Console summary
     pd.set_option('display.width', 200)
     print(f'Developers in both periods: {df["uid"].nunique()} '
@@ -152,7 +233,11 @@ def main():
     print('\nRQ2 Welch t-tests (change, Eastern - Western):')
     print(rq2[['metric', 'n_eastern', 'n_western', 'diff_eastern_minus_western', 'ci_low',
                'ci_high', 'hedges_g', 'p', 'p_holm']].round(4).to_string(index=False))
-    print(f'\nWrote rq1_paired_tests.csv and rq2_welch_tests.csv to {out}')
+    print('\nRQ3 convergence (gap = Eastern - Western; |post gap| - |pre gap| < 0 = closer):')
+    print(rq3[['metric', 'pre_gap', 'pre_gap_p', 'post_gap', 'post_gap_p', 'abs_gap_change',
+               'abs_gap_change_ci_low', 'abs_gap_change_ci_high', 'bootstrap_p',
+               'bootstrap_p_holm', 'verdict']].round(4).to_string(index=False))
+    print(f'\nWrote rq1_paired_tests.csv, rq2_welch_tests.csv and rq3_convergence.csv to {out}')
     return 0
 
 
