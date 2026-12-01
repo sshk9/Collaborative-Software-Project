@@ -1,3 +1,28 @@
-
+# Extraction outputs, logs and batch lists (contain GitHub usernames)
 Code metrics/out/
 Code metrics/batches/
+
+# Repository caches (thousands of bare clones)
+repo_cache/
+
+# Built datasets (developer-level data, repository names)
+data/
+
+# Screening working files (candidate lists with usernames, SQLite stores, logs).
+# The six final screening CSVs live in "Screening results/" and stay tracked.
+Discovery of candidates and screening/*.csv
+Discovery of candidates and screening/*.progress
+*.sqlite3
+
+# Pilot outputs and run artefacts
+Code metrics/pilot_*.csv
+*.jsonl
+*.tmp
+*.log
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Credentials
+.env

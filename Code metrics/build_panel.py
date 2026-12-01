@@ -208,6 +208,9 @@ def main():
                 summary.append({'metric': name, 'column': value, 'count_column': count,
                                 'minimum': '' if lo is None else lo, 'maximum': '' if hi is None else hi,
                                 **res, 'log': log.name})
+                if res['status'] != 'OK':
+                    problems.append(f"{value}: validation {res['status']} "
+                                    f"({res['n_errors'] or '?'} errors) - see data/diagnostics/{log.name}")
 
     # Integrated panel: outer merge, so a developer-month appears if any metric observed it.
     panel = None

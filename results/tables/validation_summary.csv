@@ -1,0 +1,9 @@
+metric,column,count_column,minimum,maximum,n_rows,n_errors,n_warnings,status,log
+complexity,mean_cc,n_functions,1,,9168,0,795,OK,validation_complexity_mean_cc.txt
+maintainability,mean_mi,n_files,0,100,10881,0,1275,OK,validation_maintainability_mean_mi.txt
+comment_ratio,comment_ratio,comment_n_lines,0,1,10844,0,3,OK,validation_comment_ratio_comment_ratio.txt
+snake_case_share,snake_case_share,snake_n_names,0,1,10190,0,4,OK,validation_snake_case_share_snake_case_share.txt
+naming,func_name_len_mean,func_n_total,1,,10364,0,3,OK,validation_naming_func_name_len_mean.txt
+naming,var_single_share,var_n_total,0,1,10364,0,3,OK,validation_naming_var_single_share.txt
+naming,var_single_share_noidiom,var_n_total,0,1,10364,0,3,OK,validation_naming_var_single_share_noidiom.txt
+naming,var_name_density,total_sloc,0,,10364,0,3,OK,validation_naming_var_name_density.txt
