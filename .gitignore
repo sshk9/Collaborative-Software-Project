@@ -26,3 +26,5 @@ __pycache__/
 
 # Credentials
 .env
+
+Screening results/
